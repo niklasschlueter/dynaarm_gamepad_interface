@@ -33,6 +33,8 @@ from dynaarm_gamepad_interface.controllers.freedrive_controller import Freedrive
 from dynaarm_gamepad_interface.controllers.mecanum_controller import MecanumController
 from dynaarm_gamepad_interface.controllers.gripper_controller import GripperController
 from dynaarm_gamepad_interface.controllers.cartesian_controller import CartesianController
+from dynaarm_gamepad_interface.controllers.crisp_cartesian_controller import CrispCartesianController
+from dynaarm_gamepad_interface.controllers.gravity_compensation_controller import GravityCompensationController
 
 
 class ControllerManager:
@@ -50,10 +52,8 @@ class ControllerManager:
 
         # Initialize all potential controllers
         self.all_potential_controllers = {
-            0: FreedriveController(self.node, duatic_robots_helper),
-            1: JointTrajectoryController(self.node, duatic_robots_helper),
-            2: CartesianController(self.node, duatic_robots_helper),
-            3: MecanumController(self.node, duatic_robots_helper),
+            0: GravityCompensationController(self.node, duatic_robots_helper),
+            1: CrispCartesianController(self.node, duatic_robots_helper),
         }
 
         self.gripper_controller = GripperController(self.node, duatic_robots_helper)
@@ -230,6 +230,7 @@ class ControllerManager:
 
         # Get the current index in the available controllers
         current_idx = self.active_high_level_controller_index
+        current_high_level_controller = self.get_current_controller()
 
         # Get list of available indices and find next one
         available_indices = sorted(self.all_high_level_controllers.keys())
@@ -279,6 +280,28 @@ class ControllerManager:
             if controller not in matching_controllers:
                 controllers_to_deactivate.append(controller)
                 self.node.get_logger().debug(f"Will deactivate controller: {controller}")
+
+        # Handle controllers that the current controller wants reactivated when stopping
+        if current_high_level_controller is not None:
+            if hasattr(current_high_level_controller, "controllers_to_activate_on_stop"):
+                for ctrl_name in current_high_level_controller.controllers_to_activate_on_stop:
+                    matching = self.duatic_controller_helper.get_all_controllers([ctrl_name])
+                    for ctrl in matching:
+                        if ctrl not in controllers_to_activate:
+                            controllers_to_activate.append(ctrl)
+                            self.node.get_logger().info(f"Will reactivate controller on stop: {ctrl}")
+
+        # Handle controllers that the next controller wants deactivated when starting
+        if hasattr(next_high_level_controller, "controllers_to_deactivate_on_start"):
+            for ctrl_name in next_high_level_controller.controllers_to_deactivate_on_start:
+                matching = self.duatic_controller_helper.get_all_controllers([ctrl_name])
+                for ctrl in matching:
+                    if ctrl not in controllers_to_deactivate:
+                        controllers_to_deactivate.append(ctrl)
+                        self.node.get_logger().info(f"Will deactivate controller on start: {ctrl}")
+                    # Also remove from activate list if present
+                    if ctrl in controllers_to_activate:
+                        controllers_to_activate.remove(ctrl)
 
         self.duatic_controller_helper.switch_controller(
             controllers_to_activate, controllers_to_deactivate
